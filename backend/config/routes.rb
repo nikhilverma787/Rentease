@@ -1,4 +1,5 @@
 Rails.application.routes.draw do
+  root to: "api/v1/health#show"
   get "up" => "rails/health#show", as: :rails_health_check
 
   namespace :api do
