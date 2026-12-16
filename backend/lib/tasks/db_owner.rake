@@ -5,6 +5,12 @@ namespace :rentease do
     owner_role = ENV.fetch("RENTEASE_OWNER_DB_USER", "rails")
     conn = ActiveRecord::Base.connection
 
+    current_db_user = conn.select_value("SELECT current_user")
+    if current_db_user == app_role
+      puts "Skipping rentease:grant_app_permissions (connected as non-owner #{app_role})."
+      next
+    end
+
     conn.execute("GRANT USAGE ON SCHEMA public TO #{conn.quote_column_name(app_role)};")
     conn.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO #{conn.quote_column_name(app_role)};")
     conn.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO #{conn.quote_column_name(app_role)};")
