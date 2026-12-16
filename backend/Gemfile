@@ -1,0 +1,44 @@
+source "https://rubygems.org"
+
+gem "rails", "~> 8.1.3", ">= 8.1.3.1"
+gem "pg", "~> 1.1", force_ruby_platform: true
+gem "puma", ">= 5.0"
+
+# Authentication & password hashing
+gem "bcrypt", "~> 3.1.7"
+
+# Authorization & multi-tenancy
+gem "pundit", "~> 2.5"
+gem "acts_as_tenant"
+
+# Security & CORS
+gem "rack-cors"
+gem "rack-attack"
+
+# Background jobs, caching, cable
+gem "solid_cache"
+gem "solid_queue"
+gem "solid_cable"
+
+# Performance & file processing / private R2 S3 storage
+gem "bootsnap", require: false
+gem "image_processing", "~> 1.2"
+gem "marcel"
+gem "aws-sdk-s3", require: false
+
+# Optional AI integration (pinned version)
+gem "ruby_llm", "= 2.2.3"
+
+group :development, :test do
+  gem "dotenv-rails"
+  gem "debug", platforms: %i[ mri windows ], require: "debug/prelude"
+  gem "bundler-audit", require: false
+  gem "brakeman", require: false
+  gem "rubocop-rails-omakase", require: false
+  gem "rubocop-rspec", require: false
+  gem "rspec-rails", "~> 8.0"
+  gem "factory_bot_rails"
+  gem "shoulda-matchers"
+  gem "database_cleaner-active_record"
+  gem "faker"
+end

@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rails
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: rentease_development
+    ports:
+      - "${POSTGRES_HOST_PORT:-5435}:5432"
+    volumes:
+      - rentease_pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-init-rls-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rails -d rentease_development"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      RAILS_ENV: development
+      RENTEASE_DB_HOST: postgres
+      RENTEASE_DB_PORT: 5432
+      RENTEASE_DB_USER: rentease_app
+      RENTEASE_DB_PASSWORD: rentease_app_dev_password
+      RENTEASE_APP_DB_USER: rentease_app
+      RENTEASE_OWNER_DB_USER: rails
+      RENTEASE_OWNER_DB_PASSWORD: password
+      RUN_DB_PREPARE: "true"
+      FRONTEND_ORIGIN: http://localhost:5173
+      SESSION_COOKIE_SECURE: "false"
+      STORAGE_SERVICE: local
+      AI_ENABLED: ${AI_ENABLED:-false}
+      AI_PROVIDER: ${AI_PROVIDER:-groq}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./backend:/rails
+      - rentease_bundle:/usr/local/bundle
+      - rentease_storage:/rails/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3000/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.dev
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      RAILS_ENV: development
+      RENTEASE_DB_HOST: postgres
+      RENTEASE_DB_PORT: 5432
+      RENTEASE_DB_USER: rentease_app
+      RENTEASE_DB_PASSWORD: rentease_app_dev_password
+      RENTEASE_APP_DB_USER: rentease_app
+      RENTEASE_OWNER_DB_USER: rails
+      RENTEASE_OWNER_DB_PASSWORD: password
+      RUN_DB_PREPARE: "false"
+      STORAGE_SERVICE: local
+    volumes:
+      - ./backend:/rails
+      - rentease_bundle:/usr/local/bundle
+      - rentease_storage:/rails/storage
+    command: ["bundle", "exec", "rails", "solid_queue:start"]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      VITE_API_PROXY_TARGET: http://backend:3000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - rentease_frontend_node_modules:/app/node_modules
+
+volumes:
+  rentease_pgdata:
+  rentease_bundle:
+  rentease_storage:
+  rentease_frontend_node_modules:

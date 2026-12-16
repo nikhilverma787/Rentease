@@ -1,0 +1,8 @@
+Hello <%= @user.full_name %>,
+
+You have been invited to RentEase<%= @property ? " for #{@property.name}" : "" %>.
+Please activate your account using the link below (valid for 72 hours):
+
+<%= @accept_url %>
+
+If you did not expect this invitation, you can ignore this email.

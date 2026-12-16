@@ -1,0 +1,14 @@
+inherit_gem:
+  rubocop-rails-omakase: rubocop.yml
+
+AllCops:
+  NewCops: enable
+  Exclude:
+    - "db/**/*"
+    - "bin/*"
+    - "vendor/**/*"
+    - "tmp/**/*"
+    - "config/environments/*"
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes

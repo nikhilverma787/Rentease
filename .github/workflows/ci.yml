@@ -1,0 +1,76 @@
+name: RentEase CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rails
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: rentease_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3.5"
+          bundler-cache: true
+          working-directory: backend
+
+      - name: Create non-owner RLS role and prepare DB
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: rails
+          PGPASSWORD: password
+        run: |
+          psql -d postgres -c "CREATE ROLE rentease_app WITH LOGIN PASSWORD 'rentease_app_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;"
+          RENTEASE_DB_HOST=127.0.0.1 RENTEASE_DB_USER=rails RENTEASE_DB_PASSWORD=password RAILS_ENV=test bundle exec rails db:prepare
+
+      - name: RuboCop
+        run: bundle exec rubocop
+
+      - name: RSpec
+        env:
+          RAILS_ENV: test
+          RENTEASE_DB_HOST: 127.0.0.1
+          RENTEASE_DB_USER: rentease_app
+          RENTEASE_DB_PASSWORD: rentease_app_dev_password
+        run: bundle exec rspec
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test
+      - run: npm run build

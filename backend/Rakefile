@@ -1,0 +1,17 @@
+# Add your own tasks in files placed in lib/tasks ending in .rake,
+# for example lib/tasks/capistrano.rake, and will automatically be available to Rake.
+
+require_relative "config/application"
+
+Rails.application.load_tasks
+
+if Rake::Task.task_defined?("db:structure:dump")
+  Rake::Task["db:structure:dump"].enhance do
+    structure_file = Rails.root.join("db/structure.sql")
+    if File.exist?(structure_file)
+      content = File.read(structure_file)
+      cleaned = content.gsub(/^SET transaction_timeout = 0;\n/, "")
+      File.write(structure_file, cleaned) if cleaned != content
+    end
+  end
+end

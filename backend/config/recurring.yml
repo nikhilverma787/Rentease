@@ -1,0 +1,5 @@
+production:
+  daily_reminders:
+    class: DailyRemindersJob
+    schedule: "0 8 * * *"
+    queue: default

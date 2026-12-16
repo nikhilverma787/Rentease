@@ -1,0 +1,45 @@
+<%
+  owner_tasks = %w[
+    db:create db:drop db:migrate db:rollback db:migrate:up db:migrate:down
+    db:schema:load db:structure:load db:structure:dump db:prepare db:reset
+    db:test:prepare db:test:load_schema db:test:purge
+  ]
+  running_owner_task = defined?(Rake) && Rake.respond_to?(:application) &&
+    Rake.application.top_level_tasks.any? { |t| owner_tasks.include?(t) }
+
+  db_user = running_owner_task ? ENV.fetch("RENTEASE_OWNER_DB_USER", "rails") : ENV.fetch("RENTEASE_DB_USER", "rentease_app")
+  db_password = running_owner_task ? ENV.fetch("RENTEASE_OWNER_DB_PASSWORD", "") : ENV.fetch("RENTEASE_DB_PASSWORD", "rentease_app_dev_password")
+  db_host = ENV["RENTEASE_DB_HOST"] || (running_owner_task ? "/var/run/postgresql" : "127.0.0.1")
+%>
+default: &default
+  adapter: postgresql
+  encoding: unicode
+  host: <%= db_host %>
+  port: <%= ENV.fetch("RENTEASE_DB_PORT", 5432) %>
+  max_connections: <%= ENV.fetch("RAILS_MAX_THREADS", 10) %>
+
+development:
+  <<: *default
+  database: rentease_development
+  username: <%= db_user %>
+  password: <%= db_password %>
+
+test:
+  <<: *default
+  database: rentease_test
+  username: <%= db_user %>
+  password: <%= db_password %>
+
+production:
+  primary: &primary_production
+    <<: *default
+    url: <%= ENV["DATABASE_URL"] %>
+  queue:
+    <<: *primary_production
+    migrations_paths: db/queue_migrate
+  cache:
+    <<: *primary_production
+    migrations_paths: db/cache_migrate
+  cable:
+    <<: *primary_production
+    migrations_paths: db/cable_migrate
