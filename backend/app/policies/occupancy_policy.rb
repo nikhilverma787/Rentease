@@ -7,6 +7,10 @@ class OccupancyPolicy < ApplicationPolicy
     manages_property?(record.property_id) || owns_occupancy?(record)
   end
 
+  def update?
+    manages_property?(record.property_id) || owns_occupancy?(record)
+  end
+
   def create?
     manages_property?(record.property_id)
   end

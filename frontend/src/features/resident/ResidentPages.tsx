@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { observer } from 'mobx-react-lite'
 import { billingApi, documentsApi, householdApi, paymentsApi, policiesApi, propertyApi } from '../../api/endpoints'
 import { ApiError } from '../../api/client'
@@ -20,11 +20,20 @@ export const ResidentDashboardPage: React.FC = observer(() => {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
     setData(null)
+    setError(null)
     propertyApi
       .getDashboard()
-      .then(setData)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Failed to load dashboard.'))
+      .then((res) => {
+        if (active) setData(res)
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof ApiError ? e.message : 'Failed to load dashboard.')
+      })
+    return () => {
+      active = false
+    }
   }, [propertyStore.activeOccupancyId])
 
   if (error) return <ErrorAlert message={error} />
@@ -46,7 +55,7 @@ export const ResidentDashboardPage: React.FC = observer(() => {
         <StatCard label="Family Members" value={metrics.family_members_count} />
         <StatCard label="Pending Documents" value={metrics.pending_documents_count} tone={metrics.pending_documents_count > 0 ? 'warn' : 'default'} />
         <StatCard label="Unacknowledged Policies" value={metrics.unacknowledged_policies_count} tone={metrics.unacknowledged_policies_count > 0 ? 'warn' : 'default'} />
-        <StatCard label="Outstanding Bills" value={metrics.outstanding_bills_count} hint={<CurrencyDisplay paise={metrics.outstanding_total_paise} /> as unknown as string} tone={metrics.outstanding_bills_count > 0 ? 'danger' : 'default'} />
+        <StatCard label="Outstanding Bills" value={metrics.outstanding_bills_count} hint={<CurrencyDisplay paise={metrics.outstanding_total_paise} />} tone={metrics.outstanding_bills_count > 0 ? 'danger' : 'default'} />
         <StatCard label="Payments Pending Review" value={metrics.pending_payments_count} />
       </div>
 
@@ -117,8 +126,9 @@ export const MyHouseholdPage: React.FC = observer(() => {
   const [memberOpen, setMemberOpen] = useState(false)
   const [memberForm, setMemberForm] = useState({ full_name: '', relationship: 'Spouse', date_of_birth: '', phone: '' })
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true)
+    setError(null)
     try {
       setData(await householdApi.getHousehold(propertyStore.activeOccupancyId || undefined))
     } catch (e) {
@@ -126,25 +136,33 @@ export const MyHouseholdPage: React.FC = observer(() => {
     } finally {
       setLoading(false)
     }
-  }
+  }, [propertyStore.activeOccupancyId])
 
   useEffect(() => {
     void load()
-  }, [propertyStore.activeOccupancyId])
+  }, [load])
 
   const addFamilyMember = async (e: React.FormEvent) => {
     e.preventDefault()
-    await householdApi.createFamilyMember(memberForm, data?.current_occupancy.id)
-    uiStore.notify('Family member added.', 'success')
-    setMemberOpen(false)
-    setMemberForm({ full_name: '', relationship: 'Spouse', date_of_birth: '', phone: '' })
-    await load()
+    try {
+      await householdApi.createFamilyMember(memberForm, data?.current_occupancy.id)
+      uiStore.notify('Family member added.', 'success')
+      setMemberOpen(false)
+      setMemberForm({ full_name: '', relationship: 'Spouse', date_of_birth: '', phone: '' })
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to add family member.')
+    }
   }
 
   const toggleActive = async (fm: FamilyMember) => {
-    await householdApi.updateFamilyMember(fm.id, { active: !fm.active })
-    uiStore.notify('Family member updated.', 'success')
-    await load()
+    try {
+      await householdApi.updateFamilyMember(fm.id, { active: !fm.active })
+      uiStore.notify('Family member updated.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to update family member.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -364,21 +382,35 @@ export const ResidentPoliciesPage: React.FC = observer(() => {
   const { propertyStore, uiStore } = useStores()
   const [policies, setPolicies] = useState<PolicyItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-  const load = async () => {
+  const activeOccupancyId = propertyStore.activeOccupancyId
+
+  const load = useCallback(async () => {
     setLoading(true)
-    setPolicies(await policiesApi.getPolicies())
-    setLoading(false)
-  }
+    setError(null)
+    try {
+      setPolicies(await policiesApi.getPolicies())
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to load policies.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
+    if (activeOccupancyId === undefined) return
     void load()
-  }, [propertyStore.activeOccupancyId])
+  }, [load, activeOccupancyId])
 
   const acknowledge = async (id: number) => {
-    await policiesApi.acknowledgePolicy(id)
-    uiStore.notify('Policy acknowledged.', 'success')
-    await load()
+    try {
+      await policiesApi.acknowledgePolicy(id)
+      uiStore.notify('Policy acknowledged.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to acknowledge policy.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -386,6 +418,7 @@ export const ResidentPoliciesPage: React.FC = observer(() => {
   return (
     <div>
       <PageHeader title="Property Policies" subtitle="Review published property rules and acknowledge required policies" />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="form-grid">
         {policies.map((p) => (
           <div key={p.id} className="card">

@@ -12,6 +12,12 @@ module Api
         def update
           user = User.find(params[:id])
           permitted = params.require(:user).permit(:full_name, :phone, :status)
+
+          if user.super_admin? && permitted[:status].present? && permitted[:status] != "active"
+            render_error(code: "cannot_suspend_super_admin", message: "Super Admin accounts cannot be suspended or deactivated.", status: :unprocessable_entity)
+            return
+          end
+
           prev_status = user.status
           user.update!(permitted)
 

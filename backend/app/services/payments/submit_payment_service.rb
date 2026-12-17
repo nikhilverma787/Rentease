@@ -50,7 +50,7 @@ module Payments
           io = @evidence.respond_to?(:tempfile) ? @evidence.tempfile : @evidence
           io.rewind if io.respond_to?(:rewind)
           filename = @evidence.respond_to?(:original_filename) ? @evidence.original_filename : "evidence"
-          detected_mime = Marcel::MimeType.for(io, name: filename)
+          detected_mime = Marcel::MimeType.for(io)
           io.rewind if io.respond_to?(:rewind)
           payment.evidence.attach(io: io, filename: filename, content_type: detected_mime)
         end

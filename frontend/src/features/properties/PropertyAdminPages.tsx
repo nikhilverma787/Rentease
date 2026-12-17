@@ -22,11 +22,20 @@ export const PropertyDashboardPage: React.FC = observer(() => {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
     setData(null)
+    setError(null)
     propertyApi
       .getDashboard()
-      .then(setData)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Failed to load dashboard.'))
+      .then((res) => {
+        if (active) setData(res)
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof ApiError ? e.message : 'Failed to load dashboard.')
+      })
+    return () => {
+      active = false
+    }
   }, [propertyStore.activePropertyId])
 
   if (error) return <ErrorAlert message={error} />
@@ -45,7 +54,7 @@ export const PropertyDashboardPage: React.FC = observer(() => {
         <StatCard label="Available Units" value={metrics.available_units} />
         <StatCard label="Active Households" value={metrics.active_households} />
         <StatCard label="Pending Doc Reviews" value={metrics.pending_document_reviews} tone={metrics.pending_document_reviews > 0 ? 'warn' : 'default'} />
-        <StatCard label="Outstanding Bills" value={metrics.outstanding_bills_count} hint={<CurrencyDisplay paise={metrics.outstanding_total_paise} /> as unknown as string} />
+        <StatCard label="Outstanding Bills" value={metrics.outstanding_bills_count} hint={<CurrencyDisplay paise={metrics.outstanding_total_paise} />} />
         <StatCard label="Overdue Bills" value={metrics.overdue_bills_count} tone={metrics.overdue_bills_count > 0 ? 'danger' : 'default'} />
         <StatCard label="Payments to Verify" value={metrics.payments_awaiting_verification} tone={metrics.payments_awaiting_verification > 0 ? 'warn' : 'default'} />
       </div>
@@ -584,9 +593,13 @@ export const DocumentRequirementsPage: React.FC = observer(() => {
   }
 
   const handleArchive = async (id: number) => {
-    await documentsApi.deactivateRequirement(id, true)
-    uiStore.notify('Requirement archived.', 'info')
-    await load()
+    try {
+      await documentsApi.deactivateRequirement(id, true)
+      uiStore.notify('Requirement archived.', 'info')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to archive requirement.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -700,24 +713,32 @@ export const DocumentReviewsPage: React.FC = observer(() => {
   }, [propertyStore.activePropertyId])
 
   const approve = async (submissionId: number) => {
-    await documentsApi.approveSubmission(submissionId)
-    uiStore.notify('Document approved.', 'success')
-    await load()
+    try {
+      await documentsApi.approveSubmission(submissionId)
+      uiStore.notify('Document approved.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to approve document.')
+    }
   }
 
   const submitRejectOrResubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!rejectTarget) return
-    if (rejectTarget.mode === 'reject') {
-      await documentsApi.rejectSubmission(rejectTarget.submissionId, reason)
-      uiStore.notify('Document rejected.', 'info')
-    } else {
-      await documentsApi.requestResubmission(rejectTarget.submissionId, reason)
-      uiStore.notify('Resubmission requested.', 'info')
+    try {
+      if (rejectTarget.mode === 'reject') {
+        await documentsApi.rejectSubmission(rejectTarget.submissionId, reason)
+        uiStore.notify('Document rejected.', 'info')
+      } else {
+        await documentsApi.requestResubmission(rejectTarget.submissionId, reason)
+        uiStore.notify('Resubmission requested.', 'info')
+      }
+      setRejectTarget(null)
+      setReason('')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to submit review decision.')
     }
-    setRejectTarget(null)
-    setReason('')
-    await load()
   }
 
   if (loading) return <LoadingSpinner />
@@ -816,14 +837,21 @@ export const PoliciesPage: React.FC = observer(() => {
   const { propertyStore, uiStore } = useStores()
   const [policies, setPolicies] = useState<PolicyItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState<PolicyItem | null>(null)
   const [form, setForm] = useState({ title: '', category: 'property_rules', body: '', effective_date: new Date().toISOString().slice(0, 10), requires_acknowledgement: true })
 
   const load = async () => {
     setLoading(true)
-    setPolicies(await policiesApi.getPolicies())
-    setLoading(false)
+    setError(null)
+    try {
+      setPolicies(await policiesApi.getPolicies())
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to load policies.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => {
@@ -832,25 +860,37 @@ export const PoliciesPage: React.FC = observer(() => {
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault()
-    await policiesApi.createPolicy(form)
-    uiStore.notify('Draft policy created.', 'success')
-    setOpen(false)
-    setForm({ title: '', category: 'property_rules', body: '', effective_date: new Date().toISOString().slice(0, 10), requires_acknowledgement: true })
-    await load()
+    try {
+      await policiesApi.createPolicy(form)
+      uiStore.notify('Draft policy created.', 'success')
+      setOpen(false)
+      setForm({ title: '', category: 'property_rules', body: '', effective_date: new Date().toISOString().slice(0, 10), requires_acknowledgement: true })
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to create policy.')
+    }
   }
 
   const publish = async (id: number) => {
-    await policiesApi.publishPolicy(id)
-    uiStore.notify('Policy published to residents.', 'success')
-    await load()
+    try {
+      await policiesApi.publishPolicy(id)
+      uiStore.notify('Policy published to residents.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to publish policy.')
+    }
   }
 
   const archive = async () => {
     if (!confirmArchive) return
-    await policiesApi.archivePolicy(confirmArchive.id)
-    uiStore.notify('Policy archived.', 'info')
-    setConfirmArchive(null)
-    await load()
+    try {
+      await policiesApi.archivePolicy(confirmArchive.id)
+      uiStore.notify('Policy archived.', 'info')
+      setConfirmArchive(null)
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to archive policy.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -862,6 +902,7 @@ export const PoliciesPage: React.FC = observer(() => {
         subtitle="Create, version, publish, and archive property rules"
         actions={<button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>+ New Policy</button>}
       />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="card table-wrap">
         <table>
           <thead>

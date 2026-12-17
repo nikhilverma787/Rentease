@@ -41,6 +41,7 @@ module Api
         member = policy_scope(FamilyMember).find(params[:id])
         authorize member
         member.update!(family_member_params)
+        Documents::GenerateRequestsService.call_for_family_member!(family_member: member) if member.saved_change_to_active? && member.active?
 
         AuditLogger.log!(
           actor: current_user,

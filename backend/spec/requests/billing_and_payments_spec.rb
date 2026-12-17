@@ -106,4 +106,44 @@ RSpec.describe "Billing and Manual Payment Verification", type: :request do
     expect(response.parsed_body.dig("data", "outstanding_paise")).to eq(0)
     expect(response.parsed_body.dig("data", "status")).to eq("paid")
   end
+
+  it "returns 422 on invalid dates and rejects adjustments that reduce total below zero" do
+    login_as(admin)
+
+    post "/api/v1/billings",
+      params: {
+        billing: {
+          occupancy_id: @occ.id,
+          billing_period: "2026-12",
+          due_date: "not-a-date",
+          items: [ { description: "Rent", category: "rent", quantity: 1, unit_amount_paise: 100_000 } ]
+        }
+      },
+      headers: auth_headers,
+      as: :json
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.dig("error", "code")).to eq("invalid_date")
+
+    post "/api/v1/billings",
+      params: {
+        billing: {
+          occupancy_id: @occ.id,
+          billing_period: "2026-12",
+          due_date: (Date.current + 5.days).to_s,
+          issue_now: true,
+          items: [ { description: "Rent", category: "rent", quantity: 1, unit_amount_paise: 100_000 } ]
+        }
+      },
+      headers: auth_headers,
+      as: :json
+    expect(response).to have_http_status(:created)
+    bill_id = response.parsed_body.dig("data", "id")
+
+    post "/api/v1/billings/#{bill_id}/adjust",
+      params: { adjustment: { amount_paise: -150_000, reason: "Too large" } },
+      headers: auth_headers,
+      as: :json
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.dig("error", "code")).to eq("invalid_adjustment")
+  end
 end

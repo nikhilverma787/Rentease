@@ -9,10 +9,15 @@ export interface ToastMessage {
 export class UiStore {
   toasts: ToastMessage[] = []
   sidebarOpen = false
+  unreadNotificationsCount = 0
   private nextId = 1
 
   constructor() {
     makeAutoObservable(this)
+  }
+
+  setUnreadNotificationsCount(count: number) {
+    this.unreadNotificationsCount = count
   }
 
   toggleSidebar() {

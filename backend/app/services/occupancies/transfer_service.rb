@@ -34,6 +34,8 @@ module Occupancies
         active_members_snapshot = nil
 
         TenantContext.with_property(source_property) do
+          @source_occupancy.lock!
+          raise Error, "Source occupancy must be active." unless @source_occupancy.status == "active"
           raise Error, "Destination unit already has an active occupancy." if source_property.id == dest_property.id && Occupancy.active.exists?(unit_id: @destination_unit.id)
 
           active_members_snapshot = @source_occupancy.family_members.active.map do |fm|
@@ -59,6 +61,8 @@ module Occupancies
         end
 
         TenantContext.with_property(dest_property) do
+          @destination_unit.lock!
+          raise Error, "Destination unit is not available." unless %w[available reserved].include?(@destination_unit.occupancy_status)
           raise Error, "Destination unit already has an active occupancy." if Occupancy.active.exists?(unit_id: @destination_unit.id)
 
           new_occupancy = Occupancy.create!(

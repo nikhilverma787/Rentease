@@ -118,7 +118,7 @@ module Api
           verified_at: p.verified_at&.iso8601,
           rejected_at: p.rejected_at&.iso8601,
           has_evidence: p.evidence.attached?,
-          evidence_path: p.evidence.attached? ? "/api/v1/payments/#{p.id}/evidence" : nil,
+          evidence_path: p.evidence.attached? ? "/api/v1/payments/#{p.id}/evidence?property_id=#{p.property_id}" : nil,
           created_at: p.created_at.iso8601
         }
       end

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { observer } from 'mobx-react-lite'
 import { billingApi, paymentsApi, propertyApi } from '../../api/endpoints'
 import { ApiError } from '../../api/client'
@@ -29,24 +29,30 @@ export const BillingPage: React.FC = observer(() => {
   const [issueNow, setIssueNow] = useState(true)
   const [items, setItems] = useState([{ description: 'Monthly Occupancy Charge', category: 'rent', quantity: 1, unitRupees: '15000' }])
 
-  const load = async () => {
+  const activePropertyId = propertyStore.activePropertyId
+
+  const load = useCallback(async () => {
     setLoading(true)
+    setError(null)
     try {
       const [b, o] = await Promise.all([billingApi.getBillings(), propertyApi.getOccupancies()])
       setBills(b)
       const active = o.filter((item) => item.status === 'active')
       setOccupancies(active)
-      if (!occupancyId && active[0]) setOccupancyId(String(active[0].id))
+      setOccupancyId((prev) =>
+        active.some((item) => String(item.id) === prev) ? prev : active[0] ? String(active[0].id) : '',
+      )
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to load bills.')
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
+    if (activePropertyId === undefined) return
     void load()
-  }, [propertyStore.activePropertyId])
+  }, [load, activePropertyId])
 
   const createBill = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -73,9 +79,13 @@ export const BillingPage: React.FC = observer(() => {
   }
 
   const issueDraft = async (id: number) => {
-    await billingApi.issueBilling(id)
-    uiStore.notify('Bill issued.', 'success')
-    await load()
+    try {
+      await billingApi.issueBilling(id)
+      uiStore.notify('Bill issued.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to issue bill.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -223,36 +233,54 @@ export const PaymentSettingsPage: React.FC = observer(() => {
   const { propertyStore, uiStore } = useStores()
   const [methods, setMethods] = useState<PaymentMethod[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ method_type: 'upi', display_name: '', upi_id: '', phone_number: '', account_name: '', instructions: '' })
   const [qrFile, setQrFile] = useState<File | null>(null)
 
-  const load = async () => {
+  const activePropertyId = propertyStore.activePropertyId
+
+  const load = useCallback(async () => {
     setLoading(true)
-    setMethods(await paymentsApi.getPaymentMethods())
-    setLoading(false)
-  }
+    setError(null)
+    try {
+      setMethods(await paymentsApi.getPaymentMethods())
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to load payment methods.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
+    if (activePropertyId === undefined) return
     void load()
-  }, [propertyStore.activePropertyId])
+  }, [load, activePropertyId])
 
   const createMethod = async (e: React.FormEvent) => {
     e.preventDefault()
-    const fd = new FormData()
-    Object.entries(form).forEach(([k, v]) => fd.append(`payment_method[${k}]`, v))
-    if (qrFile) fd.append('payment_method[qr_code]', qrFile)
-    await paymentsApi.createPaymentMethod(fd)
-    uiStore.notify('Payment method configured.', 'success')
-    setOpen(false)
-    setForm({ method_type: 'upi', display_name: '', upi_id: '', phone_number: '', account_name: '', instructions: '' })
-    setQrFile(null)
-    await load()
+    try {
+      const fd = new FormData()
+      Object.entries(form).forEach(([k, v]) => fd.append(`payment_method[${k}]`, v))
+      if (qrFile) fd.append('payment_method[qr_code]', qrFile)
+      await paymentsApi.createPaymentMethod(fd)
+      uiStore.notify('Payment method configured.', 'success')
+      setOpen(false)
+      setForm({ method_type: 'upi', display_name: '', upi_id: '', phone_number: '', account_name: '', instructions: '' })
+      setQrFile(null)
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to create payment method.')
+    }
   }
 
   const toggleActive = async (m: PaymentMethod) => {
-    await paymentsApi.updatePaymentMethod(m.id, { active: !m.active })
-    await load()
+    try {
+      await paymentsApi.updatePaymentMethod(m.id, { active: !m.active })
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to update payment method.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -264,6 +292,7 @@ export const PaymentSettingsPage: React.FC = observer(() => {
         subtitle="Configure UPI IDs, private QR codes, and bank transfer details for residents"
         actions={<button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>+ Add Payment Method</button>}
       />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="grid-2">
         {methods.map((m) => (
           <div key={m.id} className="card">
@@ -371,11 +400,15 @@ export const PaymentVerificationPage: React.FC = observer(() => {
   const reject = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!rejectTarget) return
-    await paymentsApi.rejectPayment(rejectTarget.id, reason)
-    uiStore.notify('Payment rejected.', 'info')
-    setRejectTarget(null)
-    setReason('')
-    await load()
+    try {
+      await paymentsApi.rejectPayment(rejectTarget.id, reason)
+      uiStore.notify('Payment rejected.', 'info')
+      setRejectTarget(null)
+      setReason('')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Rejection failed.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -449,11 +482,25 @@ export const ReportsPage: React.FC = observer(() => {
   const { propertyStore } = useStores()
   const [report, setReport] = useState<Record<string, unknown> | null>(null)
   const [period, setPeriod] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    propertyApi.getReports(period || undefined).then(setReport)
+    let active = true
+    setError(null)
+    propertyApi
+      .getReports(period || undefined)
+      .then((res) => {
+        if (active) setReport(res)
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof ApiError ? e.message : 'Failed to load reports.')
+      })
+    return () => {
+      active = false
+    }
   }, [propertyStore.activePropertyId, period])
 
+  if (error) return <ErrorAlert message={error} />
   if (!report) return <LoadingSpinner />
 
   const billing = report.billing_summary as Record<string, number>
@@ -476,9 +523,9 @@ export const ReportsPage: React.FC = observer(() => {
       <div className="stats-grid">
         <StatCard label="Total Units" value={occupancy.total_units} />
         <StatCard label="Active Occupancies" value={occupancy.active_occupancies} tone="accent" />
-        <StatCard label="Total Billed" value={<CurrencyDisplay paise={billing.total_billed_paise} /> as unknown as string} />
-        <StatCard label="Total Collected" value={<CurrencyDisplay paise={billing.total_collected_paise} /> as unknown as string} tone="accent" />
-        <StatCard label="Total Outstanding" value={<CurrencyDisplay paise={billing.total_outstanding_paise} /> as unknown as string} tone="warn" />
+        <StatCard label="Total Billed" value={<CurrencyDisplay paise={billing.total_billed_paise} />} />
+        <StatCard label="Total Collected" value={<CurrencyDisplay paise={billing.total_collected_paise} />} tone="accent" />
+        <StatCard label="Total Outstanding" value={<CurrencyDisplay paise={billing.total_outstanding_paise} />} tone="warn" />
       </div>
     </div>
   )

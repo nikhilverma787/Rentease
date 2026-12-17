@@ -79,12 +79,18 @@ module Api
 
         adj_params = params.require(:adjustment).permit(:amount_paise, :reason)
         amount_paise = adj_params.require(:amount_paise).to_i
+        validation_error = nil
 
         ActiveRecord::Base.transaction do
           bill.lock!
-          if bill.subtotal_paise - bill.discount_paise + bill.adjustment_paise + amount_paise < bill.paid_paise
-            render_error(code: "invalid_adjustment", message: "Adjustment would reduce total below already verified payments.", status: :unprocessable_entity)
-            return
+          projected_total = bill.subtotal_paise - bill.discount_paise + bill.adjustment_paise + amount_paise
+          if projected_total.negative?
+            validation_error = [ "invalid_adjustment", "Adjustment would reduce bill total below zero." ]
+            raise ActiveRecord::Rollback
+          end
+          if projected_total < bill.paid_paise
+            validation_error = [ "invalid_adjustment", "Adjustment would reduce total below already verified payments." ]
+            raise ActiveRecord::Rollback
           end
 
           bill.billing_adjustments.create!(
@@ -108,6 +114,11 @@ module Api
           )
         end
 
+        if validation_error
+          render_error(code: validation_error[0], message: validation_error[1], status: :unprocessable_entity)
+          return
+        end
+
         render_success(serialize_billing(bill.reload))
       end
 
@@ -115,14 +126,20 @@ module Api
         bill = policy_scope(Billing).find(params[:id])
         authorize bill, :void?
 
-        if bill.paid_paise.positive?
-          render_error(code: "cannot_void_paid_bill", message: "Cannot void a bill that has verified payments.", status: :unprocessable_entity)
-          return
-        end
-
         reason = params.require(:reason)
+        validation_error = nil
+
         ActiveRecord::Base.transaction do
           bill.lock!
+          if bill.status == "void"
+            validation_error = [ "invalid_bill_state", "Bill is already void." ]
+            raise ActiveRecord::Rollback
+          end
+          if bill.paid_paise.positive?
+            validation_error = [ "cannot_void_paid_bill", "Cannot void a bill that has verified payments." ]
+            raise ActiveRecord::Rollback
+          end
+
           bill.update!(status: "void", voided_at: Time.current, void_reason: reason, outstanding_paise: 0)
           AuditLogger.log!(
             actor: current_user,
@@ -134,6 +151,11 @@ module Api
             ip_address: request.remote_ip,
             metadata: { reason: reason }
           )
+        end
+
+        if validation_error
+          render_error(code: validation_error[0], message: validation_error[1], status: :unprocessable_entity)
+          return
         end
 
         render_success(serialize_billing(bill.reload))

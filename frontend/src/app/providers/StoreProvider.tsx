@@ -8,6 +8,7 @@ export const StoreProvider: React.FC<{ store?: RootStore; children: React.ReactN
   children,
 }) => <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useStores(): RootStore {
   return useContext(StoreContext)
 }

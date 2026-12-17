@@ -17,7 +17,7 @@ module Api
           io = qr.respond_to?(:tempfile) ? qr.tempfile : qr
           io.rewind if io.respond_to?(:rewind)
           filename = qr.respond_to?(:original_filename) ? qr.original_filename : "qr.png"
-          mime = Marcel::MimeType.for(io, name: filename)
+          mime = Marcel::MimeType.for(io)
           io.rewind if io.respond_to?(:rewind)
           method_record.qr_code.attach(io: io, filename: filename, content_type: mime)
         end
@@ -46,7 +46,7 @@ module Api
           io = qr.respond_to?(:tempfile) ? qr.tempfile : qr
           io.rewind if io.respond_to?(:rewind)
           filename = qr.respond_to?(:original_filename) ? qr.original_filename : "qr.png"
-          mime = Marcel::MimeType.for(io, name: filename)
+          mime = Marcel::MimeType.for(io)
           io.rewind if io.respond_to?(:rewind)
           method_record.qr_code.attach(io: io, filename: filename, content_type: mime)
         end
@@ -88,7 +88,7 @@ module Api
           instructions: m.instructions,
           active: m.active,
           has_qr_code: m.qr_code.attached?,
-          qr_code_path: m.qr_code.attached? ? "/api/v1/payment-methods/#{m.id}/qr-code" : nil,
+          qr_code_path: m.qr_code.attached? ? "/api/v1/payment-methods/#{m.id}/qr-code?property_id=#{m.property_id}" : nil,
           created_at: m.created_at.iso8601
         }
       end

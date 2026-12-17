@@ -99,7 +99,7 @@ module Api
           byte_size: s.byte_size,
           notes: s.notes,
           submitted_at: s.submitted_at.iso8601,
-          download_path: "/api/v1/document-submissions/#{s.id}/download",
+          download_path: "/api/v1/document-submissions/#{s.id}/download?property_id=#{s.property_id}",
           reviews: s.document_reviews.map do |rev|
             {
               id: rev.id,

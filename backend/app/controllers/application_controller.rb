@@ -28,6 +28,14 @@ class ApplicationController < ActionController::API
     render_error(code: "bad_request", message: e.message, status: :bad_request)
   end
 
+  rescue_from Date::Error do
+    render_error(code: "invalid_date", message: "Invalid date format.", status: :unprocessable_entity)
+  end
+
+  rescue_from ActiveRecord::RecordNotUnique do
+    render_error(code: "duplicate_record", message: "A conflicting record already exists.", status: :unprocessable_entity)
+  end
+
   private
 
   attr_reader :current_user, :current_property, :current_occupancy

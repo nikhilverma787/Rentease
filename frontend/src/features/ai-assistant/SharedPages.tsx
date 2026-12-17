@@ -9,27 +9,44 @@ export const NotificationsPage: React.FC = () => {
   const { uiStore } = useStores()
   const [items, setItems] = useState<NotificationItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   const load = async () => {
     setLoading(true)
-    const res = await notificationsApi.getNotifications()
-    setItems(res.items)
-    setLoading(false)
+    setError(null)
+    try {
+      const res = await notificationsApi.getNotifications()
+      setItems(res.items)
+      uiStore.setUnreadNotificationsCount(res.unread_count)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load notifications.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => {
     void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const markRead = async (id: number) => {
-    await notificationsApi.markRead(id)
-    await load()
+    try {
+      await notificationsApi.markRead(id)
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to mark notification read.')
+    }
   }
 
   const markAll = async () => {
-    await notificationsApi.markAllRead()
-    uiStore.notify('All notifications marked read.', 'success')
-    await load()
+    try {
+      await notificationsApi.markAllRead()
+      uiStore.notify('All notifications marked read.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to mark notifications read.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -41,6 +58,7 @@ export const NotificationsPage: React.FC = () => {
         subtitle="In-app updates and alerts"
         actions={<button type="button" className="btn btn-secondary" onClick={markAll}>Mark All Read</button>}
       />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="form-grid">
         {items.length === 0 ? (
           <div className="card">No notifications yet.</div>

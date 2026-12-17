@@ -61,6 +61,9 @@ describe('RentEase Frontend Unit & Component Tests', () => {
     store.propertyStore.selectProperty(20)
     expect(store.propertyStore.activePropertyId).toBe(20)
     expect(store.propertyStore.activePropertyName).toBe('Sunrise Apartments')
+
+    store.uiStore.setUnreadNotificationsCount(4)
+    expect(store.uiStore.unreadNotificationsCount).toBe(4)
   })
 
   it('renders AI privacy disclosure and public FAQs when AI is disabled', async () => {

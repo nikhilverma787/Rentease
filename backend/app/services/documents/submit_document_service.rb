@@ -24,7 +24,7 @@ module Documents
 
       io = @file.respond_to?(:tempfile) ? @file.tempfile : @file
       io.rewind if io.respond_to?(:rewind)
-      detected_mime = Marcel::MimeType.for(io, name: original_filename)
+      detected_mime = Marcel::MimeType.for(io)
       io.rewind if io.respond_to?(:rewind)
 
       allowed_mimes = DocumentSubmission.allowed_mimes_for(requirement.allowed_formats)

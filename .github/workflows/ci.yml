@@ -2,12 +2,39 @@ name: RentEase CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  backend:
+  rubocop:
+    name: Backend RuboCop
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3.5"
+          bundler-cache: true
+          working-directory: backend
+
+      - name: Run RuboCop
+        run: bundle exec rubocop
+
+  rspec:
+    name: Backend RSpec
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -19,7 +46,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U rails -d rentease_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -36,19 +63,22 @@ jobs:
           bundler-cache: true
           working-directory: backend
 
-      - name: Create non-owner RLS role and prepare DB
+      - name: Create non-owner RLS role and prepare test DB
         env:
           PGHOST: 127.0.0.1
           PGUSER: rails
           PGPASSWORD: password
+          RENTEASE_DB_HOST: 127.0.0.1
+          RENTEASE_OWNER_DB_USER: rails
+          RENTEASE_OWNER_DB_PASSWORD: password
+          RENTEASE_APP_DB_USER: rentease_app
+          RENTEASE_DB_PASSWORD: rentease_app_dev_password
+          RAILS_ENV: test
         run: |
-          psql -d postgres -c "CREATE ROLE rentease_app WITH LOGIN PASSWORD 'rentease_app_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;"
-          RENTEASE_DB_HOST=127.0.0.1 RENTEASE_DB_USER=rails RENTEASE_DB_PASSWORD=password RAILS_ENV=test bundle exec rails db:prepare
+          psql -d postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rentease_app') THEN CREATE ROLE rentease_app WITH LOGIN PASSWORD 'rentease_app_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; END IF; END \$\$;"
+          bundle exec rails db:prepare
 
-      - name: RuboCop
-        run: bundle exec rubocop
-
-      - name: RSpec
+      - name: Run RSpec suite
         env:
           RAILS_ENV: test
           RENTEASE_DB_HOST: 127.0.0.1
@@ -57,6 +87,7 @@ jobs:
         run: bundle exec rspec
 
   frontend:
+    name: Frontend Lint, Unit Tests & Build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -70,7 +101,148 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run test
-      - run: npm run build
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Vitest unit tests
+        run: npm run test
+
+      - name: Build production bundle
+        run: npm run build
+
+  playwright:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rails
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: rentease_development
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rails -d rentease_development"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3.5"
+          bundler-cache: true
+          working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright Chromium browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Create non-owner RLS role, prepare DB, and seed demo data
+        working-directory: backend
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: rails
+          PGPASSWORD: password
+          RENTEASE_DB_HOST: 127.0.0.1
+          RENTEASE_OWNER_DB_USER: rails
+          RENTEASE_OWNER_DB_PASSWORD: password
+          RENTEASE_APP_DB_USER: rentease_app
+          RENTEASE_DB_USER: rentease_app
+          RENTEASE_DB_PASSWORD: rentease_app_dev_password
+          RAILS_ENV: development
+        run: |
+          psql -d postgres -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rentease_app') THEN CREATE ROLE rentease_app WITH LOGIN PASSWORD 'rentease_app_dev_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; END IF; END \$\$;"
+          bundle exec rails db:prepare
+          bundle exec rails db:seed
+
+      - name: Start servers and run Playwright E2E tests
+        env:
+          RAILS_ENV: development
+          RENTEASE_DB_HOST: 127.0.0.1
+          RENTEASE_DB_PORT: "5432"
+          RENTEASE_DB_USER: rentease_app
+          RENTEASE_DB_PASSWORD: rentease_app_dev_password
+          RENTEASE_APP_DB_USER: rentease_app
+          FRONTEND_ORIGIN: http://127.0.0.1:5173,http://localhost:5173
+          SESSION_COOKIE_SECURE: "false"
+          STORAGE_SERVICE: local
+          AI_ENABLED: "false"
+          VITE_API_PROXY_TARGET: http://127.0.0.1:3000
+          E2E_BASE_URL: http://127.0.0.1:5173
+        run: |
+          set -euo pipefail
+
+          (cd backend && bundle exec rails server -b 127.0.0.1 -p 3000 > /tmp/backend.log 2>&1) &
+          BACKEND_PID=$!
+
+          (cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 > /tmp/frontend.log 2>&1) &
+          FRONTEND_PID=$!
+
+          cleanup() {
+            kill "$BACKEND_PID" "$FRONTEND_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          echo "Waiting for backend API..."
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/v1/health >/dev/null; then
+              echo "Backend is ready."
+              break
+            fi
+            if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+              echo "Backend process exited unexpectedly:"
+              cat /tmp/backend.log
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/api/v1/health >/dev/null
+
+          echo "Waiting for frontend dev server..."
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5173 >/dev/null; then
+              echo "Frontend is ready."
+              break
+            fi
+            if ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
+              echo "Frontend process exited unexpectedly:"
+              cat /tmp/frontend.log
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5173 >/dev/null
+
+          cd frontend
+          if ! npm run test:e2e; then
+            echo "=== Backend Logs ==="
+            tail -n 200 /tmp/backend.log || true
+            echo "=== Frontend Logs ==="
+            tail -n 200 /tmp/frontend.log || true
+            exit 1
+          fi
+
+      - name: Upload Playwright report and traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7

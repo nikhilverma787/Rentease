@@ -27,11 +27,13 @@ module Api
           :emergency_contact_name, :emergency_contact_phone, :occupation, :permanent_address, :notes
         )
 
-        target_user = if current_user.primary_resident?
-          current_user
+        occupancy = if current_user.primary_resident?
+          current_occupancy
         else
-          policy_scope(Occupancy).find(params.require(:occupancy_id)).primary_resident
+          policy_scope(Occupancy).find(params.require(:occupancy_id))
         end
+        authorize occupancy, :update?
+        target_user = occupancy.primary_resident
 
         profile = ResidentProfile.find_or_create_by!(user: target_user)
 

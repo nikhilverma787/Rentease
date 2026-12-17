@@ -24,7 +24,7 @@ module Api
       def update
         requirement = policy_scope(DocumentRequirement).find(params[:id])
         authorize requirement
-        requirement.update!(requirement_params)
+        requirement.update!(update_requirement_params)
         Documents::GenerateRequestsService.call_for_requirement!(requirement: requirement) if requirement.status == "active"
 
         AuditLogger.log!(
@@ -64,6 +64,14 @@ module Api
       def requirement_params
         params.require(:document_requirement).permit(
           :name, :description, :target_type, :required, :review_required, :deadline,
+          :renewal_interval_days, :max_file_size_bytes, :applicable_occupancy_status, :status,
+          allowed_formats: [], applicable_unit_types: [], applicable_unit_ids: []
+        )
+      end
+
+      def update_requirement_params
+        params.require(:document_requirement).permit(
+          :name, :description, :required, :review_required, :deadline,
           :renewal_interval_days, :max_file_size_bytes, :applicable_occupancy_status, :status,
           allowed_formats: [], applicable_unit_types: [], applicable_unit_ids: []
         )

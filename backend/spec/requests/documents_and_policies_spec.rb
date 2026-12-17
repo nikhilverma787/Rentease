@@ -103,5 +103,17 @@ RSpec.describe "Dynamic Documents and Versioned Policies", type: :request do
     post "/api/v1/policies/#{policy_id}/acknowledgements", headers: auth_headers, as: :json
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.dig("data", "acknowledged_at")).to be_present
+
+    # Updating a published policy and republishing promotes v2 cleanly without skipping a version
+    login_as(admin)
+    patch "/api/v1/policies/#{policy_id}",
+      params: { policy: { body: "Two slots per flat." } },
+      headers: auth_headers,
+      as: :json
+    expect(response).to have_http_status(:ok)
+
+    post "/api/v1/policies/#{policy_id}/publish", headers: auth_headers, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("data", "current_version", "version_number")).to eq(2)
   end
 end

@@ -22,7 +22,7 @@ module Policies
         @policy.lock!
         latest = @policy.policy_versions.first
 
-        if @policy.status == "draft" && latest.present? && latest.published_at.nil?
+        if latest.present? && latest.published_at.nil?
           version = latest
           version.update!(
             title: @title.presence || version.title,

@@ -11,7 +11,10 @@ module Api
 
         def upsert
           key = params.require(:key).to_s.strip
-          value = params.require(:value).to_unsafe_h
+          raise ActionController::ParameterMissing, :value unless params.key?(:value)
+
+          raw_value = params[:value]
+          value = raw_value.is_a?(ActionController::Parameters) ? raw_value.to_unsafe_h : raw_value
           setting = PlatformSetting.find_or_initialize_by(key: key)
           setting.value = value
           setting.updated_by = current_user

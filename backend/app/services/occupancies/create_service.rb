@@ -26,6 +26,10 @@ module Occupancies
       raw_invitation_token = nil
 
       TenantContext.with_property(@property) do
+        @unit.lock!
+        raise Error, "Unit is not available for occupancy." unless %w[available reserved].include?(@unit.occupancy_status)
+        raise Error, "Unit already has an active occupancy." if Occupancy.active.exists?(unit_id: @unit.id)
+
         resident, raw_invitation_token = find_or_create_resident!
         ResidentProfile.find_or_create_by!(user: resident)
 
@@ -77,6 +81,7 @@ module Occupancies
 
       if existing
         raise Error, "User exists with a non-resident role." unless existing.primary_resident?
+        raise Error, "Resident account is suspended and cannot be assigned." if existing.status == "suspended"
 
         if existing.status == "deactivated"
           existing.update!(status: "active")

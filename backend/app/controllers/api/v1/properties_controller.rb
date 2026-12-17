@@ -29,10 +29,12 @@ module Api
       private
 
       def property_params
-        params.require(:property).permit(
-          :name, :code, :property_type, :address_line_1, :address_line_2,
-          :city, :state, :postal_code, :country, :status, settings: {}
-        )
+        permitted = %i[
+          name property_type address_line_1 address_line_2
+          city state postal_code country
+        ]
+        permitted += %i[code status] if current_user.super_admin?
+        params.require(:property).permit(*permitted, settings: {})
       end
 
       def serialize_property(p)

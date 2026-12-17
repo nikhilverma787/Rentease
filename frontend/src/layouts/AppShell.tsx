@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { observer } from 'mobx-react-lite'
 import {
@@ -31,7 +31,6 @@ interface NavItemConfig {
 export const AppShell: React.FC = observer(() => {
   const { authStore, propertyStore, uiStore } = useStores()
   const navigate = useNavigate()
-  const [unreadCount, setUnreadCount] = useState(0)
   const user = authStore.user
 
   useEffect(() => {
@@ -39,13 +38,13 @@ export const AppShell: React.FC = observer(() => {
     notificationsApi
       .getNotifications()
       .then((res) => {
-        if (active) setUnreadCount(res.unread_count)
+        if (active) uiStore.setUnreadNotificationsCount(res.unread_count)
       })
       .catch(() => {})
     return () => {
       active = false
     }
-  }, [authStore.user?.id])
+  }, [authStore.user?.id, uiStore])
 
   if (!user) return null
 
@@ -184,7 +183,7 @@ export const AppShell: React.FC = observer(() => {
               aria-label="Notifications"
             >
               <Bell size={15} />
-              <span>{unreadCount > 0 ? `${unreadCount} unread` : 'Notifications'}</span>
+              <span>{uiStore.unreadNotificationsCount > 0 ? `${uiStore.unreadNotificationsCount} unread` : 'Notifications'}</span>
             </button>
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 13, fontWeight: 600 }}>{user.full_name}</div>

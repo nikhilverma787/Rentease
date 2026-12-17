@@ -11,6 +11,7 @@ class DocumentRequirement < ApplicationRecord
   validates :name, presence: true, length: { maximum: 150 }
   validates :target_type, presence: true, inclusion: { in: TARGET_TYPES }
   validates :status, presence: true, inclusion: { in: STATUSES }
+  validates :applicable_occupancy_status, inclusion: { in: %w[active pending any] }
   validates :max_file_size_bytes, numericality: { greater_than: 0, less_than_or_equal_to: 25.megabytes }
   validates :renewal_interval_days, numericality: { greater_than: 0 }, allow_nil: true
   validate :allowed_formats_must_be_safe

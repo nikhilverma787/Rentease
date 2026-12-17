@@ -17,7 +17,12 @@ module Api
       def show
         policy = policy_scope(Policy).includes(:current_version, :policy_versions).find(params[:id])
         authorize policy
-        render_success(serialize_policy(policy))
+        acks_by_version = if current_user.primary_resident? && current_occupancy.present?
+          PolicyAcknowledgement.where(occupancy_id: current_occupancy.id, user_id: current_user.id).pluck(:policy_version_id, :acknowledged_at).to_h
+        else
+          {}
+        end
+        render_success(serialize_policy(policy, acks_by_version))
       end
 
       def create
@@ -71,7 +76,7 @@ module Api
           )
 
           latest = policy.policy_versions.first
-          if policy.status == "draft" && latest.present? && latest.published_at.nil?
+          if latest.present? && latest.published_at.nil?
             latest.update!(
               title: policy.title,
               body: attrs[:body].presence || latest.body,
@@ -136,6 +141,11 @@ module Api
       def acknowledge
         policy = policy_scope(Policy).find(params[:id])
         authorize policy, :acknowledge?
+
+        unless current_occupancy&.status == "active"
+          render_error(code: "inactive_occupancy", message: "An active occupancy is required to acknowledge policies.", status: :unprocessable_entity)
+          return
+        end
 
         version = policy.current_version
         unless version

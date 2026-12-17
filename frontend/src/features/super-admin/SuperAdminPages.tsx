@@ -367,11 +367,18 @@ export const AdminUsersPage: React.FC = () => {
   const { uiStore } = useStores()
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   const load = async () => {
     setLoading(true)
-    setUsers(await adminApi.getUsers())
-    setLoading(false)
+    setError(null)
+    try {
+      setUsers(await adminApi.getUsers())
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to load users.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => {
@@ -380,9 +387,13 @@ export const AdminUsersPage: React.FC = () => {
 
   const toggleSuspend = async (u: User) => {
     const nextStatus = u.status === 'suspended' ? 'active' : 'suspended'
-    await adminApi.updateUser(u.id, { status: nextStatus })
-    uiStore.notify(`User ${nextStatus}.`, 'success')
-    await load()
+    try {
+      await adminApi.updateUser(u.id, { status: nextStatus })
+      uiStore.notify(`User ${nextStatus}.`, 'success')
+      await load()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to update user status.')
+    }
   }
 
   if (loading) return <LoadingSpinner />
@@ -390,6 +401,7 @@ export const AdminUsersPage: React.FC = () => {
   return (
     <div>
       <PageHeader title="User Management" subtitle="Review and suspend or reactivate platform accounts" />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="card table-wrap">
         <table>
           <thead>
@@ -427,12 +439,16 @@ export const AdminUsersPage: React.FC = () => {
 export const AdminAuditLogsPage: React.FC = () => {
   const [logs, setLogs] = useState<AuditLogEntry[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    adminApi.getAuditLogs().then((res) => {
-      setLogs(res)
-      setLoading(false)
-    })
+    adminApi
+      .getAuditLogs()
+      .then((res) => {
+        setLogs(res)
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : 'Failed to load audit logs.'))
+      .finally(() => setLoading(false))
   }, [])
 
   if (loading) return <LoadingSpinner />
@@ -440,6 +456,7 @@ export const AdminAuditLogsPage: React.FC = () => {
   return (
     <div>
       <PageHeader title="Audit Logs" subtitle="Immutable append-only trail of sensitive platform operations" />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="card table-wrap">
         <table>
           <thead>
@@ -475,22 +492,47 @@ export const AdminSettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<Array<{ id: number; key: string; value: Record<string, unknown> }>>([])
   const [keyInput, setKeyInput] = useState('support_contact')
   const [valueInput, setValueInput] = useState('{"email":"support@rentease.local"}')
+  const [error, setError] = useState<string | null>(null)
 
-  const load = async () => setSettings(await adminApi.getSettings())
+  const load = async () => {
+    try {
+      setSettings(await adminApi.getSettings())
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Failed to load platform settings.')
+    }
+  }
   useEffect(() => {
     void load()
   }, [])
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
-    await adminApi.upsertSetting(keyInput, JSON.parse(valueInput))
-    uiStore.notify('Setting saved.', 'success')
-    await load()
+    setError(null)
+    let parsed: Record<string, unknown>
+    try {
+      const raw = JSON.parse(valueInput) as unknown
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        setError('JSON Value must be a JSON object.')
+        return
+      }
+      parsed = raw as Record<string, unknown>
+    } catch {
+      setError('Invalid JSON format in setting value.')
+      return
+    }
+    try {
+      await adminApi.upsertSetting(keyInput, parsed)
+      uiStore.notify('Setting saved.', 'success')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to save setting.')
+    }
   }
 
   return (
     <div>
       <PageHeader title="Platform Settings" subtitle="Global RentEase configuration" />
+      <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="grid-2">
         <div className="card">
           <h2 className="card-title">Update Setting</h2>

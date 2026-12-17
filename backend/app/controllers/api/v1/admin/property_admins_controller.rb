@@ -25,7 +25,7 @@ module Api
               status: activate_immediately ? "active" : "pending_activation"
             )
 
-            Array(admin_params[:property_ids]).each do |prop_id|
+            Array(admin_params[:property_ids]).map(&:to_i).uniq.each do |prop_id|
               prop = Property.find(prop_id)
               PropertyAdmin.create!(
                 property: prop,
