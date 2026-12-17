@@ -12,23 +12,129 @@ async function logout(page: Page) {
   await expect(page.getByLabel('Email')).toBeVisible()
 }
 
-test.describe('RentEase End-to-End Scenarios', () => {
-  test('Role-based sign-in, dashboards, property switcher, and route guards', async ({ page }) => {
-    // Super Admin
+test.describe('RentEase End-to-End Scenarios & Edge Cases', () => {
+  test('Auth edge cases: validation, bad credentials, forgot/reset password, and suspended account lock', async ({ page }) => {
+    const stamp = Date.now()
+    const suspendedEmail = `susp-${stamp}@test.local`
+
+    // Empty form validation
+    await page.goto('/login')
+    await page.getByRole('button', { name: /sign in/i }).click()
+    await expect(page.getByText(/enter a valid email address/i)).toBeVisible()
+    await expect(page.getByText(/password is required/i)).toBeVisible()
+
+    // Wrong password error
+    await page.getByLabel('Email').fill('admin@rentease.local')
+    await page.getByLabel('Password').fill('WrongPass@999')
+    await page.getByRole('button', { name: /sign in/i }).click()
+    await expect(page.getByRole('alert')).toContainText(/invalid email or password/i)
+
+    // Forgot password generic confirmation & invalid reset token
+    await page.getByRole('link', { name: /forgot password/i }).click()
+    await page.getByLabel('Email').fill('nonexistent@test.local')
+    await page.getByRole('button', { name: /send reset link/i }).click()
+    await expect(page.getByText(/reset instructions have been sent/i)).toBeVisible()
+
+    await page.goto('/reset-password?token=invalid-expired-token')
+    await page.getByLabel(/new password/i).fill('NewPassword@123')
+    await page.getByRole('button', { name: 'Reset Password' }).click()
+    await expect(page.getByRole('alert')).toContainText(/invalid or has expired/i)
+
+    // Super Admin creates a user, suspends them, verifies login is blocked, then reactivates
+    await login(page, 'superadmin@rentease.local')
+    await expect(page.getByText('Platform Overview')).toBeVisible()
+
+    await page.getByRole('link', { name: 'Property Admins' }).click()
+    await page.getByRole('button', { name: /\+ new property admin/i }).click()
+    await page.getByLabel('Full Name').fill(`Suspendable ${stamp}`)
+    await page.getByLabel('Email').fill(suspendedEmail)
+    await page.getByLabel(/Initial Password/i).fill('RentEase@123')
+    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click()
+    await expect(page.getByText(suspendedEmail)).toBeVisible()
+
+    await page.getByRole('link', { name: 'User Management' }).click()
+    const userRow = page.locator('tr', { hasText: suspendedEmail })
+    await userRow.getByRole('button', { name: 'Suspend' }).click()
+    await expect(userRow.getByText('suspended')).toBeVisible()
+    await logout(page)
+
+    // Suspended login fails
+    await login(page, suspendedEmail)
+    await expect(page.getByRole('alert')).toContainText(/suspended/i)
+
+    // Reactivate & confirm login succeeds
+    await login(page, 'superadmin@rentease.local')
+    await page.getByRole('link', { name: 'User Management' }).click()
+    await page.locator('tr', { hasText: suspendedEmail }).getByRole('button', { name: 'Reactivate' }).click()
+    await expect(page.locator('tr', { hasText: suspendedEmail }).getByText('active')).toBeVisible()
+    await logout(page)
+
+    await login(page, suspendedEmail)
+    await expect(page.getByText(/no active property assigned/i)).toBeVisible()
+    await logout(page)
+  })
+
+  test('Invitation token acceptance edge case (invalid token + valid resident activation)', async ({ page }) => {
+    const stamp = Date.now()
+    const unitNum = `INV-${stamp}`
+    const invitedEmail = `invited-${stamp}@test.local`
+
+    // Invalid invitation token rejected
+    await page.goto('/accept-invitation')
+    await page.getByLabel('Invitation Token').fill('bogus-token-123')
+    await page.getByLabel(/Password/i).fill('RentEase@123')
+    await page.getByRole('button', { name: 'Activate Account' }).click()
+    await expect(page.getByRole('alert')).toContainText(/invalid or has expired/i)
+
+    // Admin invites resident without setting a password -> token banner appears
+    await login(page, 'admin@rentease.local')
+    await page.getByRole('link', { name: 'Buildings & Units' }).click()
+    await page.getByRole('button', { name: /\+ add unit/i }).click()
+    await page.getByLabel('Unit Number / Name').fill(unitNum)
+    await page.getByRole('button', { name: 'Create Unit' }).click()
+
+    await page.locator('tr', { hasText: unitNum }).getByRole('button', { name: 'Assign Household' }).click()
+    await page.getByLabel('Primary Resident Name').fill(`Invited ${stamp}`)
+    await page.getByLabel('Primary Resident Email').fill(invitedEmail)
+    await page.getByRole('dialog').getByRole('button', { name: 'Assign Household' }).click()
+
+    const banner = page.locator('.alert-info')
+    await expect(banner).toContainText(`Resident invitation token for ${invitedEmail}:`)
+    const bannerText = await banner.innerText()
+    const token = bannerText.split(': ').pop()!.trim()
+    await logout(page)
+
+    // Resident activates via invitation token and lands directly on Resident Dashboard
+    await page.goto(`/accept-invitation?token=${encodeURIComponent(token)}`)
+    await page.getByLabel(/Password/i).fill('Activated@123')
+    await page.getByRole('button', { name: 'Activate Account' }).click()
+    await expect(page.getByText(new RegExp(`Welcome home — Unit ${unitNum}`))).toBeVisible()
+    await logout(page)
+  })
+
+  test('Role-based sign-in, property switcher, route guards, and cross-tenant API rejection', async ({ page }) => {
     await login(page, 'superadmin@rentease.local')
     await expect(page.getByText('Platform Overview')).toBeVisible()
     await page.goto('/property')
     await expect(page).toHaveURL(/\/admin/)
     await logout(page)
 
-    // Property Admin + Property Switcher
     await login(page, 'admin@rentease.local')
     await expect(page.getByText(/Green Residency Dashboard/i)).toBeVisible()
     await page.locator('#property-switcher').selectOption({ label: 'Sunrise Apartments (SUNRISE-APT)' })
     await expect(page.getByText(/Sunrise Apartments Dashboard/i)).toBeVisible()
+
+    // Forged property ID header for an unassigned property must return 403 Forbidden
+    const forgedStatus = await page.evaluate(async () => {
+      const res = await fetch('/api/v1/units', {
+        credentials: 'include',
+        headers: { 'X-Property-Id': '999999' },
+      })
+      return res.status
+    })
+    expect(forgedStatus).toBe(403)
     await logout(page)
 
-    // Primary Resident
     await login(page, 'resident@rentease.local')
     await expect(page.getByText(/Welcome home/i)).toBeVisible()
     await page.goto('/admin')
@@ -36,172 +142,224 @@ test.describe('RentEase End-to-End Scenarios', () => {
     await logout(page)
   })
 
-  test('Super Admin creates property, creates property admin, and assigns admin', async ({ page }) => {
+  test('Document edge cases: invalid file blocked, resubmission request, v2 upload preserves v1 history, requirement archive', async ({ page }) => {
     const stamp = Date.now()
-    const propName = `E2E Estate ${stamp}`
-    const propCode = `E2E-${stamp}`
-    const adminEmail = `e2e-admin-${stamp}@test.local`
+    const unitNum = `DOC-${stamp}`
+    const residentEmail = `docres-${stamp}@test.local`
+    const reqName = `Passport ${stamp}`
 
-    await login(page, 'superadmin@rentease.local')
-    await expect(page.getByText('Platform Overview')).toBeVisible()
-
-    // Create property
-    await page.getByRole('link', { name: 'Properties' }).click()
-    await page.getByRole('button', { name: /\+ new property/i }).click()
-    await page.getByLabel('Property Name').fill(propName)
-    await page.getByLabel('Property Code').fill(propCode)
-    await page.getByLabel('City').fill('Bengaluru')
-    await page.getByRole('button', { name: 'Create Property' }).click()
-    await expect(page.getByText(propName)).toBeVisible()
-
-    // Create property admin
-    await page.getByRole('link', { name: 'Property Admins' }).click()
-    await page.getByRole('button', { name: /\+ new property admin/i }).click()
-    await page.getByLabel('Full Name').fill(`Admin ${stamp}`)
-    await page.getByLabel('Email').fill(adminEmail)
-    await page.getByLabel(/Initial Password/i).fill('RentEase@123')
-    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click()
-    await expect(page.getByText(adminEmail)).toBeVisible()
-
-    // Assign admin to property
-    await page.getByRole('link', { name: 'Properties' }).click()
-    const row = page.locator('tr', { hasText: propName })
-    await row.getByRole('button', { name: 'Assign Admin' }).click()
-    await page.getByLabel('Property Admin').selectOption({ label: `Admin ${stamp} (${adminEmail})` })
-    await page.getByRole('dialog').getByRole('button', { name: 'Assign' }).click()
-    await expect(row.getByText(`Admin ${stamp}`)).toBeVisible()
-
-    await logout(page)
-  })
-
-  test('Full household, document, policy, partial billing/payment, and occupancy closure workflow', async ({ page }) => {
-    const stamp = Date.now()
-    const unit1 = `U1-${stamp}`
-    const unit2 = `U2-${stamp}`
-    const residentEmail = `res-${stamp}@test.local`
-    const residentName = `Resident ${stamp}`
-    const docReqName = `E2E ID ${stamp}`
-    const policyTitle = `E2E Rules ${stamp}`
-    const utrRef = `UTR${stamp}`
-
-    // 1. Property Admin sets up units, resident occupancy, doc requirement, policy, and bill
     await login(page, 'admin@rentease.local')
-    await expect(page.getByText(/Green Residency Dashboard/i)).toBeVisible()
-
     await page.getByRole('link', { name: 'Buildings & Units' }).click()
-    for (const unitNumber of [unit1, unit2]) {
-      await page.getByRole('button', { name: /\+ add unit/i }).click()
-      await page.getByLabel('Unit Number / Name').fill(unitNumber)
-      await page.getByRole('button', { name: 'Create Unit' }).click()
-      await expect(page.getByText(unitNumber)).toBeVisible()
-    }
+    await page.getByRole('button', { name: /\+ add unit/i }).click()
+    await page.getByLabel('Unit Number / Name').fill(unitNum)
+    await page.getByRole('button', { name: 'Create Unit' }).click()
 
-    // Assign household to unit1
-    const unitRow = page.locator('tr', { hasText: unit1 })
-    await unitRow.getByRole('button', { name: 'Assign Household' }).click()
-    await page.getByLabel('Primary Resident Name').fill(residentName)
+    await page.locator('tr', { hasText: unitNum }).getByRole('button', { name: 'Assign Household' }).click()
+    await page.getByLabel('Primary Resident Name').fill(`Doc Resident ${stamp}`)
     await page.getByLabel('Primary Resident Email').fill(residentEmail)
     await page.getByLabel(/Initial Password/i).fill('RentEase@123')
     await page.getByRole('dialog').getByRole('button', { name: 'Assign Household' }).click()
-    await expect(unitRow.getByText('occupied')).toBeVisible()
 
-    // Create dynamic document requirement targeting primary_resident
     await page.getByRole('link', { name: 'Doc Requirements' }).click()
     await page.getByRole('button', { name: /\+ new requirement/i }).click()
-    await page.getByLabel('Document Name').fill(docReqName)
-    await page.getByLabel('Applies To').selectOption('primary_resident')
+    await page.getByLabel('Document Name').fill(reqName)
     await page.getByRole('button', { name: 'Create Requirement' }).click()
-    await expect(page.getByText(docReqName)).toBeVisible()
-
-    // Create & publish policy
-    await page.getByRole('link', { name: 'Policies' }).click()
-    await page.getByRole('button', { name: /\+ new policy/i }).click()
-    await page.getByLabel('Policy Title').fill(policyTitle)
-    await page.getByLabel('Policy Content').fill('Keep hallways clear at all times.')
-    await page.getByRole('button', { name: 'Save Draft' }).click()
-    const policyRow = page.locator('tr', { hasText: policyTitle })
-    await policyRow.getByRole('button', { name: 'Publish' }).click()
-    await expect(policyRow.getByText('published')).toBeVisible()
-
-    // Create dynamic bill for the new household (Rs 5000)
-    await page.getByRole('link', { name: 'Bills' }).click()
-    await page.getByRole('button', { name: /\+ create bill/i }).click()
-    await page.getByLabel('Active Household / Occupancy').selectOption({ label: `Unit ${unit1} — ${residentName}` })
-    await page.locator('input[placeholder="Amount ₹"]').first().fill('5000')
-    await page.getByRole('dialog').getByRole('button', { name: 'Create Bill' }).click()
-    const billRow = page.locator('tr', { hasText: unit1 })
-    await expect(billRow.getByText('₹5,000.00').first()).toBeVisible()
-
+    await expect(page.getByText(reqName)).toBeVisible()
     await logout(page)
 
-    // 2. Primary Resident adds family member, uploads PDF document, acknowledges policy, submits partial payment
+    // Resident tries uploading an executable -> rejected by server signature check
     await login(page, residentEmail)
-    await expect(page.getByText(new RegExp(`Welcome home — Unit ${unit1}`))).toBeVisible()
-
-    await page.getByRole('link', { name: 'My Household' }).click()
-    await page.getByRole('button', { name: /\+ add family member/i }).click()
-    await page.getByLabel('Full Name').fill(`Spouse ${stamp}`)
-    await page.getByLabel('Relationship').fill('Spouse')
-    await page.getByRole('button', { name: 'Add Member' }).click()
-    await expect(page.getByText(`Spouse ${stamp}`)).toBeVisible()
-
-    // Upload valid PDF document
     await page.getByRole('link', { name: 'My Documents' }).click()
-    const docRow = page.locator('tr', { hasText: docReqName })
+    const docRow = page.locator('tr', { hasText: reqName })
     await docRow.getByRole('button', { name: /upload document/i }).click()
     await page.locator('#doc-file').setInputFiles({
-      name: 'aadhaar.pdf',
+      name: 'payload.exe',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from('MZ\x90\x00\x03\x00\x00\x00'),
+    })
+    await page.getByRole('dialog').getByRole('button', { name: 'Upload' }).click()
+    await expect(page.getByRole('alert')).toContainText(/not allowed/i)
+
+    // Upload valid v1 PDF
+    await page.locator('#doc-file').setInputFiles({
+      name: 'passport_v1.pdf',
       mimeType: 'application/pdf',
       buffer: Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n'),
     })
     await page.getByRole('dialog').getByRole('button', { name: 'Upload' }).click()
     await expect(docRow.getByText('submitted')).toBeVisible()
-
-    // Acknowledge policy
-    await page.getByRole('link', { name: 'Policies' }).click()
-    const resPolicyCard = page.locator('.card', { hasText: policyTitle })
-    await resPolicyCard.getByRole('button', { name: 'Acknowledge Policy' }).click()
-    await expect(resPolicyCard.getByText('approved')).toBeVisible()
-
-    // Submit partial payment (Rs 2000 out of Rs 5000)
-    await page.getByRole('link', { name: 'Bills & Payments' }).click()
-    await page.getByRole('button', { name: 'Submit Payment' }).first().click()
-    await page.getByLabel('Amount Paid (₹)').fill('2000')
-    await page.getByLabel('Transaction Reference / UTR').fill(utrRef)
-    await page.getByRole('button', { name: 'Submit Confirmation' }).click()
-    await expect(page.locator('tr', { hasText: utrRef }).getByText('submitted')).toBeVisible()
-
     await logout(page)
 
-    // 3. Property Admin approves document, verifies partial payment, and transfers household to unit2
+    // Admin requests resubmission with reason
     await login(page, 'admin@rentease.local')
-
     await page.getByRole('link', { name: 'Document Review' }).click()
-    const reviewRow = page.locator('tr', { hasText: unit1 }).filter({ hasText: docReqName })
-    await reviewRow.getByRole('button', { name: 'Approve' }).click()
-    await expect(reviewRow.getByText('approved')).toBeVisible()
-
-    await page.getByRole('link', { name: 'Payment Verification' }).click()
-    const payRow = page.locator('tr', { hasText: utrRef })
-    await payRow.getByRole('button', { name: 'Verify' }).click()
-    await expect(payRow.getByText('verified')).toBeVisible()
-
-    // Verify bill reflects partial payment (Rs 3000 outstanding)
-    await page.getByRole('link', { name: 'Bills' }).click()
-    const updatedBillRow = page.locator('tr', { hasText: unit1 })
-    await expect(updatedBillRow.getByText('₹3,000.00')).toBeVisible()
-    await expect(updatedBillRow.getByText('partially paid')).toBeVisible()
-
-    // Transfer household to unit2
-    await page.getByRole('link', { name: 'Households & Occupancies' }).click()
-    const occRow = page.locator('tr', { hasText: unit1 })
-    await occRow.getByRole('button', { name: 'Transfer Unit' }).click()
-    await page.getByLabel('Destination Unit').selectOption({ label: `${unit2} (flat)` })
-    await page.getByRole('button', { name: 'Confirm Transfer' }).click()
-    await expect(page.locator('tr', { hasText: unit2 }).getByText('active')).toBeVisible()
-    await expect(page.locator('tr', { hasText: unit1 }).getByText('closed')).toBeVisible()
-
+    const revRow = page.locator('tr', { hasText: unitNum }).filter({ hasText: reqName })
+    await revRow.getByRole('button', { name: 'Request Resubmission' }).click()
+    await page.getByLabel('Reason').fill('Corner cut off in scan')
+    await page.getByRole('button', { name: 'Submit Decision' }).click()
+    await expect(revRow.getByText('resubmission required')).toBeVisible()
     await logout(page)
+
+    // Resident sees rejection note and uploads v2
+    await login(page, residentEmail)
+    await page.getByRole('link', { name: 'My Documents' }).click()
+    await expect(docRow.getByText(/Corner cut off in scan/i)).toBeVisible()
+    await docRow.getByRole('button', { name: /upload new version/i }).click()
+    await page.locator('#doc-file').setInputFiles({
+      name: 'passport_v2.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n'),
+    })
+    await page.getByRole('dialog').getByRole('button', { name: 'Upload' }).click()
+    await expect(docRow.getByText('v2: passport_v2.pdf')).toBeVisible()
+    await logout(page)
+
+    // Admin verifies 2 versions preserved, approves v2, and archives requirement
+    await login(page, 'admin@rentease.local')
+    await page.getByRole('link', { name: 'Document Review' }).click()
+    await expect(revRow.getByText('2 version(s) stored')).toBeVisible()
+    await revRow.getByRole('button', { name: 'Approve' }).click()
+    await expect(revRow.getByText('approved')).toBeVisible()
+
+    await page.getByRole('link', { name: 'Doc Requirements' }).click()
+    const reqRow = page.locator('tr', { hasText: reqName })
+    await reqRow.getByRole('button', { name: 'Archive' }).click()
+    await expect(reqRow.getByText('archived')).toBeVisible()
+    await logout(page)
+  })
+
+  test('Billing, draft->issue, payment rejection + resubmission, partial verification, policy archive, transfer & move-out, notifications', async ({ browser }) => {
+    const stamp = Date.now()
+    const unit1 = `B1-${stamp}`
+    const unit2 = `B2-${stamp}`
+    const residentEmail = `billres-${stamp}@test.local`
+    const residentName = `BillRes ${stamp}`
+    const policyTitle = `Archive Policy ${stamp}`
+    const badUtr = `BADUTR${stamp}`
+    const partUtr1 = `UTR1-${stamp}`
+    const partUtr2 = `UTR2-${stamp}`
+
+    const adminCtx = await browser.newContext()
+    const residentCtx = await browser.newContext()
+    const adminPage = await adminCtx.newPage()
+    const residentPage = await residentCtx.newPage()
+
+    try {
+      await login(adminPage, 'admin@rentease.local')
+
+      // Create 2 units and assign household to unit1
+      await adminPage.getByRole('link', { name: 'Buildings & Units' }).click()
+      for (const u of [unit1, unit2]) {
+        await adminPage.getByRole('button', { name: /\+ add unit/i }).click()
+        await adminPage.getByLabel('Unit Number / Name').fill(u)
+        await adminPage.getByRole('button', { name: 'Create Unit' }).click()
+      }
+      await adminPage.locator('tr', { hasText: unit1 }).getByRole('button', { name: 'Assign Household' }).click()
+      await adminPage.getByLabel('Primary Resident Name').fill(residentName)
+      await adminPage.getByLabel('Primary Resident Email').fill(residentEmail)
+      await adminPage.getByLabel(/Initial Password/i).fill('RentEase@123')
+      await adminPage.getByRole('dialog').getByRole('button', { name: 'Assign Household' }).click()
+
+      // Create policy, publish, then archive
+      await adminPage.getByRole('link', { name: 'Policies' }).click()
+      await adminPage.getByRole('button', { name: /\+ new policy/i }).click()
+      await adminPage.getByLabel('Policy Title').fill(policyTitle)
+      await adminPage.getByLabel('Policy Content').fill('Policy body text')
+      await adminPage.getByRole('button', { name: 'Save Draft' }).click()
+      const pRow = adminPage.locator('tr', { hasText: policyTitle })
+      await pRow.getByRole('button', { name: 'Publish' }).click()
+      await pRow.getByRole('button', { name: 'Archive' }).click()
+      await adminPage.getByRole('dialog').getByRole('button', { name: 'Archive' }).click()
+      await expect(pRow.getByText('archived')).toBeVisible()
+
+      // Create a DRAFT bill first (unchecked "Issue immediately")
+      await adminPage.getByRole('link', { name: 'Bills' }).click()
+      await adminPage.getByRole('button', { name: /\+ create bill/i }).click()
+      await adminPage.getByLabel('Active Household / Occupancy').selectOption({ label: `Unit ${unit1} — ${residentName}` })
+      await adminPage.locator('input[placeholder="Amount ₹"]').first().fill('5000')
+      await adminPage.getByLabel(/Issue immediately/i).uncheck()
+      await adminPage.getByRole('dialog').getByRole('button', { name: 'Create Bill' }).click()
+
+      const draftRow = adminPage.locator('tr', { hasText: unit1 })
+      await expect(draftRow.getByText('draft')).toBeVisible()
+
+      // Resident must NOT see draft bills
+      await login(residentPage, residentEmail)
+      await residentPage.getByRole('link', { name: 'Bills & Payments' }).click()
+      await expect(residentPage.getByText('₹5,000.00')).toHaveCount(0)
+
+      // Admin issues the draft bill
+      await adminPage.locator('tr', { hasText: unit1 }).getByRole('button', { name: 'Issue Bill' }).click()
+      await expect(adminPage.locator('tr', { hasText: unit1 }).getByText('issued')).toBeVisible()
+
+      // Resident sees bill, reads notification, submits payment that gets rejected
+      await residentPage.getByRole('link', { name: 'Notifications' }).click()
+      await expect(residentPage.getByText(/New Bill Issued/i)).toBeVisible()
+      await residentPage.getByRole('button', { name: 'Mark All Read' }).click()
+
+      await residentPage.getByRole('link', { name: 'Bills & Payments' }).click()
+      await expect(residentPage.getByText('₹5,000.00').first()).toBeVisible()
+      await residentPage.getByRole('button', { name: 'Submit Payment' }).first().click()
+      await residentPage.getByLabel('Amount Paid (₹)').fill('5000')
+      await residentPage.getByLabel('Transaction Reference / UTR').fill(badUtr)
+      await residentPage.getByRole('button', { name: 'Submit Confirmation' }).click()
+      await expect(residentPage.locator('tr', { hasText: badUtr }).getByText('submitted')).toBeVisible()
+
+      // Admin rejects bad payment -> bill balance stays ₹5,000.00
+      await adminPage.getByRole('link', { name: 'Payment Verification' }).click()
+      await adminPage.locator('tr', { hasText: badUtr }).getByRole('button', { name: 'Reject' }).click()
+      await adminPage.getByLabel('Rejection Reason').fill('UTR not found in bank statement')
+      await adminPage.getByRole('button', { name: 'Confirm Reject' }).click()
+      await expect(adminPage.locator('tr', { hasText: badUtr }).getByText('rejected')).toBeVisible()
+
+      await adminPage.getByRole('link', { name: 'Bills' }).click()
+      await expect(adminPage.locator('tr', { hasText: unit1 }).getByText('₹5,000.00').first()).toBeVisible()
+
+      // Resident sees rejection reason and submits 2 partial payments (₹2000 + ₹3000)
+      await residentPage.reload()
+      await expect(residentPage.getByText('UTR not found in bank statement')).toBeVisible()
+
+      await residentPage.getByRole('button', { name: 'Submit Payment' }).first().click()
+      await residentPage.getByLabel('Amount Paid (₹)').fill('2000')
+      await residentPage.getByLabel('Transaction Reference / UTR').fill(partUtr1)
+      await residentPage.getByRole('button', { name: 'Submit Confirmation' }).click()
+
+      await residentPage.getByRole('button', { name: 'Submit Payment' }).first().click()
+      await residentPage.getByLabel('Amount Paid (₹)').fill('3000')
+      await residentPage.getByLabel('Transaction Reference / UTR').fill(partUtr2)
+      await residentPage.getByRole('button', { name: 'Submit Confirmation' }).click()
+
+      // Admin verifies both payments -> bill transitions partially paid -> paid
+      await adminPage.getByRole('link', { name: 'Payment Verification' }).click()
+      await adminPage.locator('tr', { hasText: partUtr1 }).getByRole('button', { name: 'Verify' }).click()
+      await expect(adminPage.locator('tr', { hasText: partUtr1 }).getByText('verified')).toBeVisible()
+      await adminPage.locator('tr', { hasText: partUtr2 }).getByRole('button', { name: 'Verify' }).click()
+      await expect(adminPage.locator('tr', { hasText: partUtr2 }).getByText('verified')).toBeVisible()
+
+      await adminPage.getByRole('link', { name: 'Bills' }).click()
+      const paidRow = adminPage.locator('tr', { hasText: unit1 })
+      await expect(paidRow.getByText('₹0.00')).toBeVisible()
+      await expect(paidRow.getByText('paid')).toBeVisible()
+
+      // Transfer household to unit2, then close occupancy (move-out) on unit2
+      await adminPage.getByRole('link', { name: 'Households & Occupancies' }).click()
+      await adminPage.locator('tr', { hasText: unit1 }).getByRole('button', { name: 'Transfer Unit' }).click()
+      await adminPage.getByLabel('Destination Unit').selectOption({ label: `${unit2} (flat)` })
+      await adminPage.getByRole('button', { name: 'Confirm Transfer' }).click()
+      await expect(adminPage.locator('tr', { hasText: unit2 }).getByText('active')).toBeVisible()
+
+      await adminPage.locator('tr', { hasText: unit2 }).getByRole('button', { name: 'Close Occupancy' }).click()
+      await adminPage.getByLabel(/Move-out Reason/i).fill('End of stay')
+      await adminPage.getByRole('button', { name: 'Confirm Close Occupancy' }).click()
+      await expect(adminPage.locator('tr', { hasText: unit2 }).getByText('closed')).toBeVisible()
+
+      // Unit2 returns to available
+      await adminPage.getByRole('link', { name: 'Buildings & Units' }).click()
+      await expect(adminPage.locator('tr', { hasText: unit2 }).getByText('available')).toBeVisible()
+    } finally {
+      await adminCtx.close()
+      await residentCtx.close()
+    }
   })
 
   test('Isolated AI Helper displays privacy notice and public FAQs when disabled', async ({ page }) => {

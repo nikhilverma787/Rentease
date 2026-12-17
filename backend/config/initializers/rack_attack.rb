@@ -8,8 +8,8 @@ class Rack::Attack
     req.path == "/up" || req.path == "/api/v1/health"
   end
 
-  # Throttle login attempts by IP and email
-  throttle("auth/login/ip", limit: 20, period: 1.minute) do |req|
+  # Throttle login attempts by IP
+  throttle("auth/login/ip", limit: ENV.fetch("RATE_LIMIT_LOGIN_PER_MIN", Rails.env.production? ? 20 : 120).to_i, period: 1.minute) do |req|
     req.ip if req.path == "/api/v1/auth/login" && req.post?
   end
 
