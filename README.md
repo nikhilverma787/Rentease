@@ -1,5 +1,7 @@
 # RentEase — Multi-Property Household & Occupancy Management Platform
 
+> **Live Demo:** https://rentease-19pp.onrender.com *(hosted on Render Free tier — first load after idle may take ~30–45s to wake up)*
+
 ## Idea & Problem Solved
 
 Traditional rental software is built around rigid lease paperwork and individual tenant logins—forcing families to create multiple accounts, hardcoding document types, and overwriting history whenever someone moves units or moves out.
@@ -53,12 +55,6 @@ To stop everything:
 ```bash
 docker compose down
 ```
-
----
-
-## Deployment Plan
-
-- **Free-Tier Deployment Plan ($0 Prototype / Demo + Production Upgrade Checklist):** [docs/FREE_DEPLOYMENT.md](docs/FREE_DEPLOYMENT.md) — Vercel (Frontend + same-origin `/api` proxy) + Render Free Docker (Rails 8 API + in-process Solid Queue) + Neon Free PostgreSQL (with `rentease_app` RLS role) + Cloudflare R2 Free (10 GB private storage).
 
 ---
 
